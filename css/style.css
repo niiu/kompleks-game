@@ -31,6 +31,10 @@ html, body {
   color: var(--muted);
 }
 
+#save-note {
+  margin: 0 0 12px;
+}
+
 body {
   background:
     radial-gradient(1200px 500px at 50% -10%, rgba(125, 154, 98, 0.12), transparent 55%),

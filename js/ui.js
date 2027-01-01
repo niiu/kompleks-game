@@ -34,7 +34,7 @@
           if (idx === -1) break;
           var before = idx === 0 ? " " : source.charAt(idx - 1);
           var after = idx + form.length >= source.length ? " " : source.charAt(idx + form.length);
-          var bound = /[^A-Za-zА-Яа-яЁё]/.test(before) && /[^A-Za-zА-Яа-яЁё]/.test(after);
+          var bound = !KompleksEngine.isWordChar(before) && !KompleksEngine.isWordChar(after);
           var overlaps = marks.some(function (m) { return idx < m.end && idx + form.length > m.start; });
           if (bound && !overlaps) {
             marks.push({ start: idx, end: idx + form.length, id: term.id, form: form });

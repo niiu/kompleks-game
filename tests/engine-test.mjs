@@ -75,6 +75,64 @@ const ranked = engine.evaluateEnding({
 }, scenario);
 assert(ranked.id === "ending_a", "приоритет: полный груз важнее общей концовки Б");
 
+function weatherState(reserve) {
+  const state = play(["depart_now", "path_dry", "move_supplies", "face_weather"]);
+  state.reserve = reserve;
+  return state;
+}
+
+function waitPreviewAndApply(reserve) {
+  const state = weatherState(reserve);
+  const wait = engine.listChoices(state, scenario).find((c) => c.choice.id === "wait_weather");
+  const beforeCharge = state.charge;
+  const beforeReserve = state.reserve;
+  const preview = wait.preview;
+  engine.choose(state, scenario, "wait_weather");
+  return {
+    preview,
+    chargeDelta: state.charge - beforeCharge,
+    reserveDelta: state.reserve - beforeReserve,
+    available: wait.available
+  };
+}
+
+const waitNone = waitPreviewAndApply(0);
+assert(waitNone.preview.charge === -11, "без резерва ожидание показывает полный расход заряда");
+assert(waitNone.chargeDelta === waitNone.preview.charge, "без резерва цена ожидания совпадает с фактом");
+assert(waitNone.reserveDelta === 0, "без резерва ожидание не списывает резерв");
+
+const waitPartial = waitPreviewAndApply(5);
+assert(waitPartial.preview.reserve === -5, "частичный резерв списывается целиком");
+assert(waitPartial.preview.charge === -6, "недостача резерва видна как расход заряда");
+assert(waitPartial.chargeDelta === waitPartial.preview.charge, "частичный резерв: превью совпадает с фактом");
+assert(waitPartial.reserveDelta === waitPartial.preview.reserve, "частичный резерв: факт резерва совпадает");
+
+const waitFull = waitPreviewAndApply(40);
+assert(waitFull.preview.reserve === -8, "полный резерв покрывает ожидание");
+assert(waitFull.preview.charge === -3, "при полном резерве заряд тратится только на укрытие");
+assert(waitFull.chargeDelta === waitFull.preview.charge, "полный резерв: превью совпадает с фактом");
+
+const clock = engine.createState(scenario);
+assert(clock.hoursLeft === 20 && clock.hoursUsed === 0, "в начале сола доступны все 20 часов");
+clock.hoursUsed = 19;
+engine.computeField(clock, scenario);
+assert(clock.hoursLeft === 1, "после 19 часов остаётся ещё один час действий");
+clock.hoursUsed = 20;
+engine.computeField(clock, scenario);
+assert(clock.hoursLeft === 0, "после 20 часов лимит сола исчерпан");
+
+const bumped = engine.createState(scenario);
+bumped.fieldBump = 1;
+engine.computeField(bumped, scenario);
+assert(bumped.fieldStrength === 2, "fieldBump сохраняется после пересчёта Поля");
+
+const fakeGlossary = { terms: [{ id: "sol", term: "Сол", forms: ["Сол", "сол"] }] };
+const unlockState = engine.createState(scenario);
+engine.unlockTermsInText(unlockState, fakeGlossary, "Над склоном встало Солнце.");
+assert(unlockState.unlockedTerms.indexOf("sol") === -1, "«Сол» не открывается из слова «Солнце»");
+engine.unlockTermsInText(unlockState, fakeGlossary, "Этот сол ещё не кончился.");
+assert(unlockState.unlockedTerms.indexOf("sol") !== -1, "«сол» открывается как отдельное слово");
+
 const low = engine.createState(scenario);
 engine.choose(low, scenario, "depart_now");
 engine.choose(low, scenario, "path_water");
@@ -85,6 +143,7 @@ const weatherChoices = engine.listChoices(low, scenario);
 const wait = weatherChoices.find((c) => c.choice.id === "wait_weather");
 const ret = weatherChoices.find((c) => c.choice.id === "return_now");
 assert(wait && wait.available, "при низком заряде ожидание в укрытии доступно");
+assert(wait.preview.hitsZero, "при низком заряде ожидание явно показывает расход до нуля");
 assert(ret && !ret.available, "при низком заряде прямой возврат закрыт с причиной");
 
 const text = engine.eventText(start, engine.findEvent(scenario, "temple_start"));

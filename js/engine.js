@@ -32,6 +32,34 @@
     return "низкое";
   }
 
+  function isWordChar(ch) {
+    return /[A-Za-zА-Яа-яЁё]/.test(ch);
+  }
+
+  function formOccurs(text, form) {
+    var source = String(text);
+    var from = 0;
+    while (from < source.length) {
+      var idx = source.indexOf(form, from);
+      if (idx === -1) return false;
+      var before = idx === 0 ? " " : source.charAt(idx - 1);
+      var after = idx + form.length >= source.length ? " " : source.charAt(idx + form.length);
+      if (!isWordChar(before) && !isWordChar(after)) return true;
+      from = idx + form.length;
+    }
+    return false;
+  }
+
+  function termOccurs(text, term) {
+    var forms = (term.forms || [term.term]).slice().sort(function (a, b) {
+      return b.length - a.length;
+    });
+    for (var i = 0; i < forms.length; i++) {
+      if (formOccurs(text, forms[i])) return true;
+    }
+    return false;
+  }
+
   function computeField(state, scenario) {
     var weather = state.flags.weatherArrived;
     var hours = state.hoursUsed;
@@ -41,10 +69,11 @@
     if (weather) field = Math.max(field, 2);
     if (weather && hours >= 10) field = 3;
     if (state.flags.tookDrySlope && !weather) field = Math.min(3, field);
+    field = Math.min(3, field + (state.fieldBump || 0));
     state.fieldStrength = field;
     state.fieldLabel = fieldLabel(field);
     state.hoursLeft = Math.max(0, scenario.meta.solHours - state.hoursUsed);
-    state.clockHour = Math.min(scenario.meta.solHours, scenario.meta.startHour + state.hoursUsed);
+    state.clockHour = Math.min(scenario.meta.solHours, (scenario.meta.startHour || 0) + state.hoursUsed);
   }
 
   function moveCost(state, scenario, move) {
@@ -67,6 +96,7 @@
       charge: meta.startCharge,
       reserve: 0,
       fieldStrength: 1,
+      fieldBump: 0,
       fieldLabel: "низкое",
       flags: {
         knowsSafePath: false,
@@ -153,30 +183,42 @@
     return text;
   }
 
+  function applyPreviewEffects(state, scenario, effects, preview, reserveLeft) {
+    if (!effects) return reserveLeft;
+    if (effects.hours) preview.hours += effects.hours;
+    if (effects.charge) preview.charge += effects.charge;
+    if (effects.reserve) {
+      preview.reserve += effects.reserve;
+      reserveLeft = Math.min(scenario.meta.maxReserve, Math.max(0, reserveLeft + effects.reserve));
+    }
+    if (effects.reserveSpend) {
+      var fromReserve = Math.min(reserveLeft, effects.reserveSpend);
+      preview.reserve -= fromReserve;
+      reserveLeft -= fromReserve;
+      preview.charge -= (effects.reserveSpend - fromReserve);
+    }
+    if (effects.move) preview.charge -= moveCost(state, scenario, effects.move);
+    if (effects.transferReserve) {
+      var space = scenario.meta.maxCharge - (state.charge + preview.charge);
+      var moved = Math.min(Math.max(0, space), reserveLeft);
+      preview.charge += moved;
+      preview.reserve -= moved;
+      reserveLeft -= moved;
+    }
+    return reserveLeft;
+  }
+
   function previewChoice(state, scenario, choice) {
-    var hours = 0;
-    var charge = 0;
-    var reserve = 0;
-    var effects = choice.effects || {};
-    if (effects.hours) hours += effects.hours;
-    if (effects.charge) charge += effects.charge;
-    if (effects.reserve) reserve += effects.reserve;
-    if (effects.reserveSpend) reserve -= Math.min(state.reserve, effects.reserveSpend);
-    if (effects.move) charge -= moveCost(state, scenario, effects.move);
+    var preview = { hours: 0, charge: 0, reserve: 0 };
+    var reserveLeft = state.reserve;
+    reserveLeft = applyPreviewEffects(state, scenario, choice.effects, preview, reserveLeft);
     (choice.effectsIf || []).forEach(function (block) {
       if (!evaluateRequires(state, block.when).ok) return;
-      var extra = block.effects || {};
-      if (extra.hours) hours += extra.hours;
-      if (extra.charge) charge += extra.charge;
-      if (extra.reserve) reserve += extra.reserve;
+      reserveLeft = applyPreviewEffects(state, scenario, block.effects, preview, reserveLeft);
     });
-    if (effects.transferReserve) {
-      var space = scenario.meta.maxCharge - state.charge;
-      var moved = Math.min(space, state.reserve);
-      charge += moved;
-      reserve -= moved;
-    }
-    return { hours: hours, charge: charge, reserve: reserve };
+    preview.chargeAfter = Math.max(0, state.charge + preview.charge);
+    preview.hitsZero = state.charge + preview.charge <= 0;
+    return preview;
   }
 
   function applyEffects(state, scenario, effects) {
@@ -207,7 +249,7 @@
       state.reserve -= moved;
     }
     if (effects.fieldBump) {
-      state.fieldStrength = Math.min(3, state.fieldStrength + effects.fieldBump);
+      state.fieldBump = (state.fieldBump || 0) + effects.fieldBump;
     }
     if (effects.set) {
       Object.keys(effects.set).forEach(function (key) {
@@ -314,7 +356,16 @@
       return { ok: true, state: state, ending: ending };
     }
 
-    if (entry.choice.next) state.eventId = entry.choice.next;
+    if (entry.choice.next) {
+      var namedEnding = findEnding(scenario, entry.choice.next);
+      if (namedEnding) {
+        forceSafety(state, scenario);
+        var resolved = evaluateEnding(state, scenario) || namedEnding;
+        finishEnding(state, resolved);
+        return { ok: true, state: state, ending: resolved };
+      }
+      state.eventId = entry.choice.next;
+    }
     var nextEvent = findEvent(scenario, state.eventId);
     if (nextEvent && nextEvent.node) state.knownNodes[nextEvent.node] = true;
     forceSafety(state, scenario);
@@ -325,15 +376,9 @@
     var unlocked = [];
     (glossary.terms || []).forEach(function (term) {
       if (state.unlockedTerms.indexOf(term.id) !== -1) return;
-      var forms = (term.forms || [term.term]).slice().sort(function (a, b) {
-        return b.length - a.length;
-      });
-      for (var i = 0; i < forms.length; i++) {
-        if (text.indexOf(forms[i]) !== -1) {
-          state.unlockedTerms.push(term.id);
-          unlocked.push(term.id);
-          break;
-        }
+      if (termOccurs(text, term)) {
+        state.unlockedTerms.push(term.id);
+        unlocked.push(term.id);
       }
     });
     return unlocked;
@@ -353,7 +398,10 @@
     evaluateEnding: evaluateEnding,
     unlockTermsInText: unlockTermsInText,
     computeField: computeField,
-    fieldLabel: fieldLabel
+    fieldLabel: fieldLabel,
+    formOccurs: formOccurs,
+    termOccurs: termOccurs,
+    isWordChar: isWordChar
   };
 
   root.KompleksEngine = api;

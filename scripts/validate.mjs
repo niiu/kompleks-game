@@ -63,7 +63,9 @@ for (const event of scenario.events || []) {
     if (!choice.next && !choice.resolveEnding) {
       err("выбор " + choice.id + ": нет next и нет resolveEnding — тупик");
     }
-    if (choice.next && !eventIds.has(choice.next) && !endingIds.has(choice.next)) {
+    if (choice.next && endingIds.has(choice.next)) {
+      err("выбор " + choice.id + ": next не должен указывать на концовку, используйте resolveEnding");
+    } else if (choice.next && !eventIds.has(choice.next)) {
       err("выбор " + choice.id + ": next «" + choice.next + "» не существует");
     }
     if (choice.next) nexts.push(choice.next);

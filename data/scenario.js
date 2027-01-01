@@ -6,7 +6,7 @@ window.SCENARIO = {
     chapter: "До весны",
     startEvent: "temple_start",
     solHours: 20,
-    startHour: 1,
+    startHour: 0,
     startCharge: 100,
     maxCharge: 100,
     maxReserve: 40,

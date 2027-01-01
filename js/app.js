@@ -6,7 +6,13 @@
   var engine = window.KompleksEngine;
   var ui = window.KompleksUI;
   var saveKey = scenario.meta.saveKey;
+  var saveAvailable = true;
   var state = load() || engine.createState(scenario);
+  if (state.endingId) {
+    if (!engine.findEnding(scenario, state.endingId)) state = engine.createState(scenario);
+  } else if (!engine.findEvent(scenario, state.eventId)) {
+    state = engine.createState(scenario);
+  }
 
   var els = {
     clock: document.getElementById("clock"),
@@ -30,20 +36,56 @@
     glossaryPanel: document.getElementById("glossary-panel"),
     glossaryList: document.getElementById("glossary-list"),
     glossaryEmpty: document.getElementById("glossary-empty"),
-    tooltip: document.getElementById("tooltip")
+    tooltip: document.getElementById("tooltip"),
+    saveNote: document.getElementById("save-note")
   };
+
+  function isUsableSave(value) {
+    return Boolean(
+      value &&
+      typeof value === "object" &&
+      typeof value.eventId === "string" &&
+      typeof value.hoursUsed === "number" &&
+      typeof value.charge === "number" &&
+      value.flags &&
+      typeof value.flags === "object" &&
+      value.knownNodes &&
+      Array.isArray(value.unlockedTerms) &&
+      Array.isArray(value.keepsakes) &&
+      Array.isArray(value.history)
+    );
+  }
 
   function load() {
     try {
       var raw = localStorage.getItem(saveKey);
-      return raw ? JSON.parse(raw) : null;
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!isUsableSave(parsed)) return null;
+      if (typeof parsed.fieldBump !== "number") parsed.fieldBump = 0;
+      if (typeof parsed.reserve !== "number") parsed.reserve = 0;
+      return parsed;
     } catch (err) {
       return null;
     }
   }
 
   function save() {
-    localStorage.setItem(saveKey, JSON.stringify(state));
+    try {
+      localStorage.setItem(saveKey, JSON.stringify(state));
+      saveAvailable = true;
+    } catch (err) {
+      saveAvailable = false;
+    }
+  }
+
+  function clearSave() {
+    try {
+      localStorage.removeItem(saveKey);
+      saveAvailable = true;
+    } catch (err) {
+      saveAvailable = false;
+    }
   }
 
   function termById(id) {
@@ -83,8 +125,11 @@
 
   function render() {
     engine.computeField(state, scenario);
-    els.clock.textContent = "Час " + state.clockHour + " из " + scenario.meta.solHours;
-    els.clockBar.style.width = (state.clockHour / scenario.meta.solHours * 100) + "%";
+    els.clock.textContent = "Прошло " + state.hoursUsed + " из " + scenario.meta.solHours;
+    els.clockBar.style.width = (state.hoursUsed / scenario.meta.solHours * 100) + "%";
+    if (els.saveNote) {
+      els.saveNote.classList.toggle("hidden", saveAvailable);
+    }
     els.charge.textContent = String(state.charge);
     els.chargeBar.style.width = state.charge + "%";
     els.reserve.textContent = String(state.reserve);
@@ -95,6 +140,11 @@
 
     if (state.endingId) {
       var ending = engine.findEnding(scenario, state.endingId);
+      if (!ending) {
+        state = engine.createState(scenario);
+        render();
+        return;
+      }
       els.play.classList.add("hidden");
       els.ending.classList.remove("hidden");
       els.endingTitle.textContent = ending.title;
@@ -106,6 +156,11 @@
       bindTerms(els.ending);
     } else {
       var event = engine.findEvent(scenario, state.eventId);
+      if (!event) {
+        state = engine.createState(scenario);
+        render();
+        return;
+      }
       var text = engine.eventText(state, event);
       engine.unlockTermsInText(state, glossary, text);
       els.play.classList.remove("hidden");
@@ -122,6 +177,9 @@
         var html = '<span class="label">' + ui.escapeHtml(entry.choice.label) + "</span>";
         html += '<span class="cost">' + ui.escapeHtml(ui.formatCost(entry.preview));
         if (entry.choice.hint) html += " · " + ui.escapeHtml(entry.choice.hint);
+        if (entry.available && entry.preview.hitsZero) {
+          html += " · заряд уйдёт до нуля, это безопасный выход";
+        }
         html += "</span>";
         if (!entry.available) {
           html += '<span class="reason">' + ui.escapeHtml(entry.reasons.join(". ")) + "</span>";
@@ -143,7 +201,7 @@
   }
 
   document.getElementById("btn-restart").addEventListener("click", function () {
-    localStorage.removeItem(saveKey);
+    clearSave();
     state = engine.createState(scenario);
     render();
   });
